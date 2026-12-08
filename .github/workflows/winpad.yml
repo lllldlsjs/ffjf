@@ -112,16 +112,14 @@ jobs:
           else
             echo "Собираю QEMU из исходников (1.5–3 часа, только при первой сборке)"
             
-            # Устанавливаем ВСЕ системные утилиты сборки
+            # Устанавливаем ВСЕ системные утилиты сборки через brew
+            # meson и ninja уже здесь - не нужно ставить через pip
             brew install bison pkg-config gettext glib libgpg-error nasm meson ninja make cmake autoconf automake libtool || true
             
-            # Устанавливаем ВСЕ Python-пакеты для сборки QEMU через UTM в системный python3
-            # mako - шаблонизатор для meson
-            # distlib - для venv
-            # pyparsing, pyyaml, six - зависимости UTM
-            # setuptools, wheel - сборка пакетов
-            # ninja, meson - система сборки QEMU
-            python3 -m pip install --user --upgrade \
+            # Устанавливаем ТОЛЬКО Python-пакеты, которых нет в brew
+            # mako, distlib, pyyaml, six, pyparsing, setuptools, wheel, packaging
+            # meson и ninja УЖЕ установлены через brew - не трогаем их через pip
+            python3 -m pip install --user --upgrade --ignore-installed \
               mako \
               distlib \
               setuptools \
@@ -129,10 +127,8 @@ jobs:
               pyyaml \
               six \
               pyparsing \
-              meson \
-              ninja \
               packaging || \
-            pip3 install --break-system-packages --upgrade \
+            pip3 install --break-system-packages --upgrade --ignore-installed \
               mako \
               distlib \
               setuptools \
@@ -140,27 +136,26 @@ jobs:
               pyyaml \
               six \
               pyparsing \
-              meson \
-              ninja \
               packaging
             
             # Проверяем системный python
             python3 -c "import mako; print('mako OK:', mako.__version__)"
             python3 -c "import distlib; print('distlib OK')"
-            python3 -c "import mesonbuild; print('meson OK')"
             
             # Создаём venv на всякий случай
             python3 -m venv "$PROJ/venv"
-            "$PROJ/venv/bin/pip" install --upgrade pip mako distlib setuptools wheel pyyaml six pyparsing meson ninja packaging
+            "$PROJ/venv/bin/pip" install --upgrade pip mako distlib setuptools wheel pyyaml six pyparsing packaging
             
             # Пробрасываем venv в PATH
             export PATH="$PROJ/venv/bin:$PATH"
             which python3
             python3 -c "import mako; print('venv mako OK')"
             
-            # Проверяем make
+            # Проверяем make и meson
             which make
             make --version | head -1
+            which meson
+            meson --version
             
             echo "✅ Все зависимости установлены (системный + venv)"
             bash scripts/get_qemu.sh
