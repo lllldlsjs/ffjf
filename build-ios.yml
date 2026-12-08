@@ -32,8 +32,8 @@ jobs:
       - name: Locate project
         run: |
           echo "=== Файлы в репозитории ==="
-          find . -maxdepth 3 -not -path './.git*' | sort | head -100
-          PYML="$(find . -maxdepth 3 -name project.yml -not -path './.git/*' | head -1)"
+          find . -maxdepth 6 -not -path './.git*' | sort | head -100
+          PYML="$(find . -maxdepth 6 -name project.yml -not -path './.git/*' | head -1)"
           if [ -z "$PYML" ]; then echo "ОШИБКА: project.yml не найден"; exit 1; fi
           PROJ="$(cd "$(dirname "$PYML")" && pwd)"
           echo "Проект: $PROJ"
