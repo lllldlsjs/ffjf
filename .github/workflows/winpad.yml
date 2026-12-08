@@ -1,6 +1,7 @@
-# GitHub Actions: builds WinPad without a Mac.
+# GitHub Actions: builds WinPad for iOS without a Mac.
 # Auto-detects project root by finding project.yml + scripts/ folder.
-# Works with any nesting and with spaces/brackets in folder names.
+# Works with any nesting, spaces and brackets in folder names.
+# Compatible with bash 3.2 on macOS runners.
 
 name: Build WinPad iOS
 
@@ -29,79 +30,73 @@ jobs:
         run: |
           set -euo pipefail
 
-          echo "=== Дерево репозитория (первые 200 строк) ==="
-          find . -maxdepth 10 -not -path './.git*' -not -path './.github*' | sort | head -200
+          echo "=== Дерево репозитория ==="
+          find . -maxdepth 10 -not -path './.git*' -not -path './.github*' | sort | head -300
 
-          # Ищем ВСЕ project.yml, кроме .git и .github
-          mapfile -d '' CANDIDATES < <(
-            find . -maxdepth 10 -type f -name project.yml \
-              -not -path './.git/*' -not -path './.github/*' -print0
-          )
+          # Ищем все project.yml (кроме .git и .github), без mapfile — для bash 3.2
+          PROJ=""
+          FIRST_DIR=""
+          while IFS= read -r -d '' cand; do
+            dir="$(cd "$(dirname "$cand")" && pwd)"
+            [ -z "$FIRST_DIR" ] && FIRST_DIR="$dir"
+            if [ -d "$dir/scripts" ]; then
+              PROJ="$dir"
+            fi
+          done < <(find . -maxdepth 10 -type f -name project.yml \
+                     -not -path './.git/*' -not -path './.github/*' -print0)
 
-          if [ "${#CANDIDATES[@]}" -eq 0 ]; then
+          [ -n "$PROJ" ] || PROJ="$FIRST_DIR"
+
+          if [ -z "$PROJ" ]; then
             echo "ОШИБКА: project.yml не найден нигде в репозитории"
             exit 1
           fi
 
-          echo "=== Найдено кандидатов project.yml: ${#CANDIDATES[@]} ==="
-          printf '  %s\n' "${CANDIDATES[@]}"
-
-          # Выбираем тот, рядом с которым есть папка scripts/ — это и есть корень проекта
-          PROJ=""
-          for cand in "${CANDIDATES[@]}"; do
-            dir="$(cd "$(dirname "$cand")" && pwd)"
-            if [ -d "$dir/scripts" ]; then
-              PROJ="$dir"
-              break
-            fi
-          done
-
-          # Если ни у одного нет scripts/ — берём первый попавшийся
-          if [ -z "$PROJ" ]; then
-            PROJ="$(cd "$(dirname "${CANDIDATES[0]}")" && pwd)"
-          fi
-
           echo "Корень проекта: $PROJ"
 
-          # Проверяем ключевые файлы (пути относительные от PROJ)
           MISSING=0
-          REQUIRED=(
-            "project.yml"
-            "scripts/fetch_sysroot.sh"
-            "scripts/get_qemu.sh"
-            "scripts/embed_qemu.sh"
-          )
-          for f in "${REQUIRED[@]}"; do
+
+          # Обязательные скрипты
+          for f in scripts/fetch_sysroot.sh scripts/get_qemu.sh scripts/embed_qemu.sh; do
             if [ ! -e "$PROJ/$f" ]; then
               echo "НЕ ХВАТАЕТ: $f"
               MISSING=1
             fi
           done
 
-          # WinPad-исходники инициализируем через поиск (могут лежать глубже)
-          INFO_PLIST="$(find "$PROJ" -maxdepth 4 -type f -name Info.plist -not -path '*/.*' | head -1 || true)"
-          if [ -z "$INFO_PLIST" ]; then echo "НЕ ХВАТАЕТ: Info.plist"; MISSING=1; fi
-          echo "INFO_PLIST=$INFO_PLIST" >> "$GITHUB_ENV"
+          # Рекурсивный поиск исходников (могут лежать глубже)
+          INFO_PLIST="$(find "$PROJ" -maxdepth 5 -type f -name Info.plist | head -1 || true)"
+          [ -n "$INFO_PLIST" ] || { echo "НЕ ХВАТАЕТ: Info.plist"; MISSING=1; }
 
-          BRIDGE="$(find "$PROJ" -maxdepth 4 -type f -name 'WinPad-Bridging-Header.h' | head -1 || true)"
-          if [ -z "$BRIDGE" ]; then echo "НЕ ХВАТАЕТ: WinPad-Bridging-Header.h"; MISSING=1; fi
+          BRIDGE="$(find "$PROJ" -maxdepth 5 -type f -name 'WinPad-Bridging-Header.h' | head -1 || true)"
+          [ -n "$BRIDGE" ] || { echo "НЕ ХВАТАЕТ: WinPad-Bridging-Header.h"; MISSING=1; }
 
-          ENTITLE="$(find "$PROJ" -maxdepth 4 -type f -name 'TrollStore.entitlements' | head -1 || true)"
-          if [ -z "$ENTITLE" ]; then echo "НЕ ХВАТАЕТ: TrollStore.entitlements"; MISSING=1; fi
+          ENTITLE="$(find "$PROJ" -maxdepth 5 -type f -name 'TrollStore.entitlements' | head -1 || true)"
+          [ -n "$ENTITLE" ] || { echo "НЕ ХВАТАЕТ: TrollStore.entitlements"; MISSING=1; }
 
           QEMU_C="$(find "$PROJ" -maxdepth 6 -type f -name 'winpad_qemu.c' | head -1 || true)"
-          if [ -z "$QEMU_C" ]; then echo "НЕ ХВАТАЕТ: winpad_qemu.c"; MISSING=1; fi
+          [ -n "$QEMU_C" ] || { echo "НЕ ХВАТАЕТ: winpad_qemu.c"; MISSING=1; }
 
           if [ "$MISSING" = "1" ]; then
             echo "ОШИБКА: структура проекта неполная"
             exit 1
           fi
 
+          # Сохраняем пути для следующих шагов
           echo "PROJ=$PROJ" >> "$GITHUB_ENV"
+          echo "ENTITLE_PATH=$ENTITLE" >> "$GITHUB_ENV"
+          echo "INFO_PLIST=$INFO_PLIST" >> "$GITHUB_ENV"
           echo "✅ Все файлы найдены"
 
       - name: Install tools
-        run: brew install xcodegen ldid
+        shell: bash
+        run: |
+          set -euo pipefail
+          brew install xcodegen ldid
+          # Проверка, что команды реально доступны
+          command -v xcodegen
+          command -v ldid
+          echo "✅ Инструменты установлены"
 
       - name: Restore QEMU from cache
         id: sysroot-cache
@@ -116,6 +111,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.UTM_TOKEN }}
         run: |
+          set -euo pipefail
           cd "$PROJ"
           if [ -n "$GITHUB_TOKEN" ] && bash scripts/fetch_sysroot.sh; then
             echo "Готовый QEMU скачан"
@@ -126,6 +122,7 @@ jobs:
             bash scripts/get_qemu.sh
           fi
           test -d sysroot-iOS-arm64/Frameworks
+          echo "✅ QEMU sysroot готов"
 
       - name: Save QEMU to cache
         if: steps.sysroot-cache.outputs.cache-hit != 'true'
@@ -137,18 +134,23 @@ jobs:
       - name: Generate Xcode project
         shell: bash
         run: |
+          set -euo pipefail
           cd "$PROJ"
           xcodegen generate
+          ls -la WinPad.xcodeproj
+          echo "✅ Xcode project сгенерирован"
 
       - name: Build (unsigned archive)
         shell: bash
         run: |
+          set -euo pipefail
           cd "$PROJ"
           xcodebuild -project WinPad.xcodeproj -scheme WinPad -configuration Release \
             -sdk iphoneos -destination 'generic/platform=iOS' \
             -archivePath build/WinPad.xcarchive archive \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
             -quiet
+          echo "✅ Сборка завершена"
 
       - name: Package IPA and TIPA
         shell: bash
@@ -156,19 +158,35 @@ jobs:
           set -euo pipefail
           cd "$PROJ"
           APP=build/WinPad.xcarchive/Products/Applications/WinPad.app
-          rm -rf build/ipa build/tipa && mkdir -p build/ipa/Payload build/tipa/Payload
+          if [ ! -d "$APP" ]; then
+            echo "ОШИБКА: $APP не найден после сборки"
+            find build -maxdepth 4 -type d | sort
+            exit 1
+          fi
+
+          rm -rf build/ipa build/tipa
+          mkdir -p build/ipa/Payload build/tipa/Payload
+
+          # IPA
           cp -a "$APP" build/ipa/Payload/
           (cd build/ipa && zip -qry ../WinPad.ipa Payload)
+
+          # TIPA с подписью entitlements
           cp -a "$APP" build/tipa/Payload/
-          for fw in build/tipa/Payload/WinPad.app/Frameworks/*.framework; do ldid -S "$fw"; done
-          ENTITLE_PATH="$(find . -maxdepth 4 -name TrollStore.entitlements | head -1)"
+          for fw in build/tipa/Payload/WinPad.app/Frameworks/*.framework; do
+            [ -e "$fw" ] && ldid -S "$fw"
+          done
           ldid -S"$ENTITLE_PATH" build/tipa/Payload/WinPad.app/WinPad
+          (cd build/tipa && zip -qry ../WinPad.tipa Payload)
+
           mkdir -p "$GITHUB_WORKSPACE/output"
           cp build/WinPad.ipa build/WinPad.tipa "$GITHUB_WORKSPACE/output/"
           ls -lh "$GITHUB_WORKSPACE/output"
+          echo "✅ IPA и TIPA упакованы"
 
       - name: Upload IPA / TIPA
         uses: actions/upload-artifact@v4
         with:
           name: WinPad
           path: output/
+          if-no-files-found: error
