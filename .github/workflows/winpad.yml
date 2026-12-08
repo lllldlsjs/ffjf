@@ -1,7 +1,6 @@
 # GitHub Actions: builds WinPad for iOS without a Mac.
 # Auto-detects project root by finding project.yml + scripts/ folder.
-# Works with any nesting, spaces and brackets in folder names.
-# Compatible with bash 3.2 on macOS runners.
+# Creates symlink to handle spaces/brackets in folder names.
 
 name: Build WinPad iOS
 
@@ -29,9 +28,6 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-
-          echo "=== Дерево репозитория ==="
-          find . -maxdepth 10 -not -path './.git*' -not -path './.github*' | sort | head -300
 
           PROJ=""
           FIRST_DIR=""
@@ -107,57 +103,51 @@ jobs:
         run: |
           set -euo pipefail
           cd "$PROJ"
+          
+          # === СОЗДАЁМ СИМЛИНК БЕЗ ПРОБЕЛОВ ДЛЯ UTM-СКРИПТА ===
+          # UTM build_dependencies.sh не работает с путями, содержащими пробелы/скобки
+          PARENT="$(dirname "$PROJ")"
+          BASENAME="$(basename "$PROJ")"
+          LINK_NAME="$PARENT/WinPad-repo-link"
+          
+          if [ -L "$LINK_NAME" ]; then
+            rm "$LINK_NAME"
+          fi
+          ln -s "$PROJ" "$LINK_NAME"
+          echo "Симлинк создан: $LINK_NAME -> $PROJ"
+          
+          # Переходим в симлинк, чтобы скрипт видел путь без пробелов
+          cd "$LINK_NAME"
+          echo "Рабочая директория: $PWD"
+          
           if [ -n "$GITHUB_TOKEN" ] && bash scripts/fetch_sysroot.sh; then
             echo "Готовый QEMU скачан"
           else
             echo "Собираю QEMU из исходников (1.5–3 часа, только при первой сборке)"
             
-            # Устанавливаем ВСЕ системные утилиты сборки через brew
-            # meson и ninja уже здесь - не нужно ставить через pip
             brew install bison pkg-config gettext glib libgpg-error nasm meson ninja make cmake autoconf automake libtool || true
             
-            # Устанавливаем ТОЛЬКО Python-пакеты, которых нет в brew
-            # mako, distlib, pyyaml, six, pyparsing, setuptools, wheel, packaging
-            # meson и ninja УЖЕ установлены через brew - не трогаем их через pip
             python3 -m pip install --user --upgrade --ignore-installed \
-              mako \
-              distlib \
-              setuptools \
-              wheel \
-              pyyaml \
-              six \
-              pyparsing \
-              packaging || \
+              mako distlib setuptools wheel pyyaml six pyparsing packaging || \
             pip3 install --break-system-packages --upgrade --ignore-installed \
-              mako \
-              distlib \
-              setuptools \
-              wheel \
-              pyyaml \
-              six \
-              pyparsing \
-              packaging
+              mako distlib setuptools wheel pyyaml six pyparsing packaging
             
-            # Проверяем системный python
             python3 -c "import mako; print('mako OK:', mako.__version__)"
             python3 -c "import distlib; print('distlib OK')"
             
-            # Создаём venv на всякий случай
-            python3 -m venv "$PROJ/venv"
-            "$PROJ/venv/bin/pip" install --upgrade pip mako distlib setuptools wheel pyyaml six pyparsing packaging
+            python3 -m venv "$PWD/venv"
+            "$PWD/venv/bin/pip" install --upgrade pip mako distlib setuptools wheel pyyaml six pyparsing packaging
             
-            # Пробрасываем venv в PATH
-            export PATH="$PROJ/venv/bin:$PATH"
+            export PATH="$PWD/venv/bin:$PATH"
             which python3
             python3 -c "import mako; print('venv mako OK')"
             
-            # Проверяем make и meson
             which make
             make --version | head -1
             which meson
             meson --version
             
-            echo "✅ Все зависимости установлены (системный + venv)"
+            echo "✅ Все зависимости установлены"
             bash scripts/get_qemu.sh
           fi
           test -d sysroot-iOS-arm64/Frameworks
