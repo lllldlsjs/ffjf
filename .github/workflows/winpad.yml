@@ -111,26 +111,31 @@ jobs:
             echo "Готовый QEMU скачан"
           else
             echo "Собираю QEMU из исходников (1.5–3 часа, только при первой сборке)"
-            brew install bison pkg-config gettext glib libgpg-error nasm meson ninja || true
-
-            # === Устанавливаем distlib в СИСТЕМНЫЙ python3 (скрипт проверяет именно его) ===
+            
+            # Устанавливаем ВСЕ системные утилиты сборки
+            brew install bison pkg-config gettext glib libgpg-error nasm meson ninja make cmake autoconf automake libtool || true
+            
+            # Устанавливаем Python-пакеты в системный python3
             python3 -m pip install --user distlib setuptools wheel pyyaml six pyparsing || \
-            pip3 install --break-system-packages --user distlib setuptools wheel pyyaml six pyparsing || \
             pip3 install --break-system-packages distlib setuptools wheel pyyaml six pyparsing
-
-            # Проверяем, что distlib реально виден в системном python
-            python3 -c "import distlib; print('distlib OK:', distlib.__version__)"
-
-            # === Дополнительно создаём venv на случай, если скрипт его использует ===
+            
+            # Проверяем системный python
+            python3 -c "import distlib; print('distlib OK')"
+            
+            # Создаём venv
             python3 -m venv "$PROJ/venv"
             "$PROJ/venv/bin/pip" install --upgrade pip setuptools wheel distlib pyyaml six pyparsing meson ninja
-
-            # === Пробрасываем venv в PATH, чтобы python3 брался из venv ===
+            
+            # Пробрасываем venv в PATH
             export PATH="$PROJ/venv/bin:$PATH"
             which python3
             python3 -c "import distlib; print('venv distlib OK')"
-
-            echo "✅ Все Python-пакеты установлены (системный + venv)"
+            
+            # Проверяем наличие make
+            which make || echo "make не найден в PATH"
+            make --version || echo "make --version failed"
+            
+            echo "✅ Все зависимости установлены"
             bash scripts/get_qemu.sh
           fi
           test -d sysroot-iOS-arm64/Frameworks
