@@ -118,11 +118,14 @@ jobs:
             echo "Собираю QEMU из исходников (1.5–3 часа, только при первой сборке)"
             brew install bison pkg-config gettext glib libgpg-error nasm meson ninja || true
             
-            # Устанавливаем ВСЕ необходимые Python-пакеты сразу
-            pip3 install --break-system-packages --upgrade pip setuptools wheel virtualenv distlib pyyaml six pyparsing meson ninja || \
-            pip3 install --upgrade pip setuptools wheel virtualenv distlib pyyaml six pyparsing meson ninja
+            # Создаём виртуальное окружение Python
+            python3 -m venv "$PROJ/venv"
+            source "$PROJ/venv/bin/activate"
             
-            echo "✅ Все Python-пакеты установлены"
+            # Устанавливаем все необходимые пакеты внутри venv
+            pip install --upgrade pip setuptools wheel pyyaml six pyparsing meson ninja
+            
+            echo "✅ Все Python-пакеты установлены в виртуальном окружении"
             bash scripts/get_qemu.sh
           fi
           test -d sysroot-iOS-arm64/Frameworks
