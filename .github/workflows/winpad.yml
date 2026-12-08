@@ -1,11 +1,6 @@
-# GitHub Actions: builds WinPad without a Mac (free on public repositories, up to 6 h per run).
-# Put this file in the REPOSITORY ROOT as .github/workflows/build-ios.yml
-# The project folder (with project.yml) is found automatically.
-#
-# Optional secret UTM_TOKEN (Settings → Secrets and variables → Actions):
-#   a GitHub token used to download prebuilt QEMU from UTM (~15 min build).
-#   Without it QEMU is compiled from source on the first run (1.5–3 h), then cached.
-# Result: Actions → run → Artifacts → "WinPad" (WinPad.ipa + WinPad.tipa)
+# GitHub Actions: builds WinPad without a Mac.
+# Auto-detects project root by finding project.yml + scripts/ folder.
+# Works with any nesting and with spaces/brackets in folder names.
 
 name: Build WinPad iOS
 
@@ -30,19 +25,80 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Locate project
+        shell: bash
         run: |
-          echo "=== Файлы в репозитории ==="
-          find . -maxdepth 6 -not -path './.git*' | sort | head -100
-          PYML="$(find . -maxdepth 6 -name project.yml -not -path './.git/*' | head -1)"
-          if [ -z "$PYML" ]; then echo "ОШИБКА: project.yml не найден"; exit 1; fi
-          PROJ="$(cd "$(dirname "$PYML")" && pwd)"
-          echo "Проект: $PROJ"
-          MISSING=0
-          for f in project.yml scripts/fetch_sysroot.sh scripts/get_qemu.sh scripts/embed_qemu.sh WinPad/Info.plist WinPad/WinPad-Bridging-Header.h WinPad/QEMU/winpad_qemu.c WinPad/TrollStore.entitlements; do
-            if [ ! -f "$PROJ/$f" ]; then echo "НЕ ХВАТАЕТ: $f"; MISSING=1; fi
+          set -euo pipefail
+
+          echo "=== Дерево репозитория (первые 200 строк) ==="
+          find . -maxdepth 10 -not -path './.git*' -not -path './.github*' | sort | head -200
+
+          # Ищем ВСЕ project.yml, кроме .git и .github
+          mapfile -d '' CANDIDATES < <(
+            find . -maxdepth 10 -type f -name project.yml \
+              -not -path './.git/*' -not -path './.github/*' -print0
+          )
+
+          if [ "${#CANDIDATES[@]}" -eq 0 ]; then
+            echo "ОШИБКА: project.yml не найден нигде в репозитории"
+            exit 1
+          fi
+
+          echo "=== Найдено кандидатов project.yml: ${#CANDIDATES[@]} ==="
+          printf '  %s\n' "${CANDIDATES[@]}"
+
+          # Выбираем тот, рядом с которым есть папка scripts/ — это и есть корень проекта
+          PROJ=""
+          for cand in "${CANDIDATES[@]}"; do
+            dir="$(cd "$(dirname "$cand")" && pwd)"
+            if [ -d "$dir/scripts" ]; then
+              PROJ="$dir"
+              break
+            fi
           done
-          [ "$MISSING" = "0" ] || { echo "ОШИБКА: не все файлы загружены"; exit 1; }
+
+          # Если ни у одного нет scripts/ — берём первый попавшийся
+          if [ -z "$PROJ" ]; then
+            PROJ="$(cd "$(dirname "${CANDIDATES[0]}")" && pwd)"
+          fi
+
+          echo "Корень проекта: $PROJ"
+
+          # Проверяем ключевые файлы (пути относительные от PROJ)
+          MISSING=0
+          REQUIRED=(
+            "project.yml"
+            "scripts/fetch_sysroot.sh"
+            "scripts/get_qemu.sh"
+            "scripts/embed_qemu.sh"
+          )
+          for f in "${REQUIRED[@]}"; do
+            if [ ! -e "$PROJ/$f" ]; then
+              echo "НЕ ХВАТАЕТ: $f"
+              MISSING=1
+            fi
+          done
+
+          # WinPad-исходники инициализируем через поиск (могут лежать глубже)
+          INFO_PLIST="$(find "$PROJ" -maxdepth 4 -type f -name Info.plist -not -path '*/.*' | head -1 || true)"
+          if [ -z "$INFO_PLIST" ]; then echo "НЕ ХВАТАЕТ: Info.plist"; MISSING=1; fi
+          echo "INFO_PLIST=$INFO_PLIST" >> "$GITHUB_ENV"
+
+          BRIDGE="$(find "$PROJ" -maxdepth 4 -type f -name 'WinPad-Bridging-Header.h' | head -1 || true)"
+          if [ -z "$BRIDGE" ]; then echo "НЕ ХВАТАЕТ: WinPad-Bridging-Header.h"; MISSING=1; fi
+
+          ENTITLE="$(find "$PROJ" -maxdepth 4 -type f -name 'TrollStore.entitlements' | head -1 || true)"
+          if [ -z "$ENTITLE" ]; then echo "НЕ ХВАТАЕТ: TrollStore.entitlements"; MISSING=1; fi
+
+          QEMU_C="$(find "$PROJ" -maxdepth 6 -type f -name 'winpad_qemu.c' | head -1 || true)"
+          if [ -z "$QEMU_C" ]; then echo "НЕ ХВАТАЕТ: winpad_qemu.c"; MISSING=1; fi
+
+          if [ "$MISSING" = "1" ]; then
+            echo "ОШИБКА: структура проекта неполная"
+            exit 1
+          fi
+
           echo "PROJ=$PROJ" >> "$GITHUB_ENV"
+          echo "✅ Все файлы найдены"
 
       - name: Install tools
         run: brew install xcodegen ldid
@@ -56,6 +112,7 @@ jobs:
 
       - name: Get QEMU for iOS
         if: steps.sysroot-cache.outputs.cache-hit != 'true'
+        shell: bash
         env:
           GITHUB_TOKEN: ${{ secrets.UTM_TOKEN }}
         run: |
@@ -78,11 +135,13 @@ jobs:
           key: sysroot-iOS-arm64-v1
 
       - name: Generate Xcode project
+        shell: bash
         run: |
           cd "$PROJ"
           xcodegen generate
 
       - name: Build (unsigned archive)
+        shell: bash
         run: |
           cd "$PROJ"
           xcodebuild -project WinPad.xcodeproj -scheme WinPad -configuration Release \
@@ -92,8 +151,9 @@ jobs:
             -quiet
 
       - name: Package IPA and TIPA
+        shell: bash
         run: |
-          set -e
+          set -euo pipefail
           cd "$PROJ"
           APP=build/WinPad.xcarchive/Products/Applications/WinPad.app
           rm -rf build/ipa build/tipa && mkdir -p build/ipa/Payload build/tipa/Payload
@@ -101,8 +161,8 @@ jobs:
           (cd build/ipa && zip -qry ../WinPad.ipa Payload)
           cp -a "$APP" build/tipa/Payload/
           for fw in build/tipa/Payload/WinPad.app/Frameworks/*.framework; do ldid -S "$fw"; done
-          ldid -SWinPad/TrollStore.entitlements build/tipa/Payload/WinPad.app/WinPad
-          (cd build/tipa && zip -qry ../WinPad.tipa Payload)
+          ENTITLE_PATH="$(find . -maxdepth 4 -name TrollStore.entitlements | head -1)"
+          ldid -S"$ENTITLE_PATH" build/tipa/Payload/WinPad.app/WinPad
           mkdir -p "$GITHUB_WORKSPACE/output"
           cp build/WinPad.ipa build/WinPad.tipa "$GITHUB_WORKSPACE/output/"
           ls -lh "$GITHUB_WORKSPACE/output"
