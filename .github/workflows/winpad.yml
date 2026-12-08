@@ -115,27 +115,54 @@ jobs:
             # Устанавливаем ВСЕ системные утилиты сборки
             brew install bison pkg-config gettext glib libgpg-error nasm meson ninja make cmake autoconf automake libtool || true
             
-            # Устанавливаем Python-пакеты в системный python3
-            python3 -m pip install --user distlib setuptools wheel pyyaml six pyparsing || \
-            pip3 install --break-system-packages distlib setuptools wheel pyyaml six pyparsing
+            # Устанавливаем ВСЕ Python-пакеты для сборки QEMU через UTM в системный python3
+            # mako - шаблонизатор для meson
+            # distlib - для venv
+            # pyparsing, pyyaml, six - зависимости UTM
+            # setuptools, wheel - сборка пакетов
+            # ninja, meson - система сборки QEMU
+            python3 -m pip install --user --upgrade \
+              mako \
+              distlib \
+              setuptools \
+              wheel \
+              pyyaml \
+              six \
+              pyparsing \
+              meson \
+              ninja \
+              packaging || \
+            pip3 install --break-system-packages --upgrade \
+              mako \
+              distlib \
+              setuptools \
+              wheel \
+              pyyaml \
+              six \
+              pyparsing \
+              meson \
+              ninja \
+              packaging
             
             # Проверяем системный python
+            python3 -c "import mako; print('mako OK:', mako.__version__)"
             python3 -c "import distlib; print('distlib OK')"
+            python3 -c "import mesonbuild; print('meson OK')"
             
-            # Создаём venv
+            # Создаём venv на всякий случай
             python3 -m venv "$PROJ/venv"
-            "$PROJ/venv/bin/pip" install --upgrade pip setuptools wheel distlib pyyaml six pyparsing meson ninja
+            "$PROJ/venv/bin/pip" install --upgrade pip mako distlib setuptools wheel pyyaml six pyparsing meson ninja packaging
             
             # Пробрасываем venv в PATH
             export PATH="$PROJ/venv/bin:$PATH"
             which python3
-            python3 -c "import distlib; print('venv distlib OK')"
+            python3 -c "import mako; print('venv mako OK')"
             
-            # Проверяем наличие make
-            which make || echo "make не найден в PATH"
-            make --version || echo "make --version failed"
+            # Проверяем make
+            which make
+            make --version | head -1
             
-            echo "✅ Все зависимости установлены"
+            echo "✅ Все зависимости установлены (системный + venv)"
             bash scripts/get_qemu.sh
           fi
           test -d sysroot-iOS-arm64/Frameworks
