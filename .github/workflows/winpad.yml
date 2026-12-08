@@ -33,7 +33,6 @@ jobs:
           echo "=== Дерево репозитория ==="
           find . -maxdepth 10 -not -path './.git*' -not -path './.github*' | sort | head -300
 
-          # Ищем все project.yml (кроме .git и .github), без mapfile — для bash 3.2
           PROJ=""
           FIRST_DIR=""
           while IFS= read -r -d '' cand; do
@@ -55,8 +54,6 @@ jobs:
           echo "Корень проекта: $PROJ"
 
           MISSING=0
-
-          # Обязательные скрипты
           for f in scripts/fetch_sysroot.sh scripts/get_qemu.sh scripts/embed_qemu.sh; do
             if [ ! -e "$PROJ/$f" ]; then
               echo "НЕ ХВАТАЕТ: $f"
@@ -64,7 +61,6 @@ jobs:
             fi
           done
 
-          # Рекурсивный поиск исходников (могут лежать глубже)
           INFO_PLIST="$(find "$PROJ" -maxdepth 5 -type f -name Info.plist | head -1 || true)"
           [ -n "$INFO_PLIST" ] || { echo "НЕ ХВАТАЕТ: Info.plist"; MISSING=1; }
 
@@ -82,7 +78,6 @@ jobs:
             exit 1
           fi
 
-          # Сохраняем пути для следующих шагов
           echo "PROJ=$PROJ" >> "$GITHUB_ENV"
           echo "ENTITLE_PATH=$ENTITLE" >> "$GITHUB_ENV"
           echo "INFO_PLIST=$INFO_PLIST" >> "$GITHUB_ENV"
@@ -117,15 +112,25 @@ jobs:
           else
             echo "Собираю QEMU из исходников (1.5–3 часа, только при первой сборке)"
             brew install bison pkg-config gettext glib libgpg-error nasm meson ninja || true
-            
-            # Создаём виртуальное окружение Python
+
+            # === Устанавливаем distlib в СИСТЕМНЫЙ python3 (скрипт проверяет именно его) ===
+            python3 -m pip install --user distlib setuptools wheel pyyaml six pyparsing || \
+            pip3 install --break-system-packages --user distlib setuptools wheel pyyaml six pyparsing || \
+            pip3 install --break-system-packages distlib setuptools wheel pyyaml six pyparsing
+
+            # Проверяем, что distlib реально виден в системном python
+            python3 -c "import distlib; print('distlib OK:', distlib.__version__)"
+
+            # === Дополнительно создаём venv на случай, если скрипт его использует ===
             python3 -m venv "$PROJ/venv"
-            source "$PROJ/venv/bin/activate"
-            
-            # Устанавливаем все необходимые пакеты внутри venv
-            pip install --upgrade pip setuptools wheel pyyaml six pyparsing meson ninja
-            
-            echo "✅ Все Python-пакеты установлены в виртуальном окружении"
+            "$PROJ/venv/bin/pip" install --upgrade pip setuptools wheel distlib pyyaml six pyparsing meson ninja
+
+            # === Пробрасываем venv в PATH, чтобы python3 брался из venv ===
+            export PATH="$PROJ/venv/bin:$PATH"
+            which python3
+            python3 -c "import distlib; print('venv distlib OK')"
+
+            echo "✅ Все Python-пакеты установлены (системный + venv)"
             bash scripts/get_qemu.sh
           fi
           test -d sysroot-iOS-arm64/Frameworks
@@ -174,11 +179,9 @@ jobs:
           rm -rf build/ipa build/tipa
           mkdir -p build/ipa/Payload build/tipa/Payload
 
-          # IPA
           cp -a "$APP" build/ipa/Payload/
           (cd build/ipa && zip -qry ../WinPad.ipa Payload)
 
-          # TIPA с подписью entitlements
           cp -a "$APP" build/tipa/Payload/
           for fw in build/tipa/Payload/WinPad.app/Frameworks/*.framework; do
             [ -e "$fw" ] && ldid -S "$fw"
